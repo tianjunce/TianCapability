@@ -3,7 +3,9 @@
 DeepSeek 独立 Search/Fetch API 的批量执行封装，不调用聊天模型。
 
 配置：在 TianCapability 的环境变量或 `.env.local` 设置 `DEEPSEEK_API_KEY`。
-`DEEPSEEK_BASE_URL` 可选，默认 `https://api.deepseek.com`，值为 API 根地址，不包含 `/v1`。
+`DEEPSEEK_SEARCH_BASE_URL` 可选，默认 `https://api.deepseek.com`，值为官方工具 API 根地址，不包含 `/v1`。
+search 和 fetch 均使用这个地址，不读取聊天模型的 `DEEPSEEK_BASE_URL`。
+聊天模型切到自部署服务时，搜索工具仍走官方接口；`DEEPSEEK_API_KEY` 需填写官方 API Key。
 
 ```json
 {"input":{"action":"search","items":[{"query":"DeepSeek 官方文档","count":3}]},"context":{"request_id":"web-search-demo"}}

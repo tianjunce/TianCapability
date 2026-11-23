@@ -13,7 +13,7 @@ def call_web_tool(action: str, item: dict[str, Any]) -> dict[str, Any]:
     api_key = get_config_value("DEEPSEEK_API_KEY")
     if not api_key:
         raise CapabilityExecutionError(code="missing_configuration", message="DEEPSEEK_API_KEY is not configured")
-    base_url = get_config_value("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
+    base_url = get_config_value("DEEPSEEK_SEARCH_BASE_URL", "https://api.deepseek.com").rstrip("/")
     endpoint = f"{base_url}/v1/tools/{action}"
     try:
         response = requests.post(
