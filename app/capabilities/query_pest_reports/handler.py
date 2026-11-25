@@ -6,7 +6,7 @@ import re
 from datetime import date
 from typing import Any
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import bindparam, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.schemas.common import CapabilityExecutionError
@@ -53,6 +53,25 @@ REGION_CODES = {
     "岳阳": "430600",
     "常熟": "320581",
     "泾县": "341823",
+    "奉贤": "310120",
+    "福州": "350100",
+    "南昌": "360100",
+    "阳新": "420222",
+    "江阴": "320281",
+    "金寨": "341524",
+    "黑龙江": "230000",
+    "吉林": "220000",
+    "内蒙古": "150000",
+    "锡林郭勒盟": "152500",
+    "呼伦贝尔": "150700",
+    "甘肃": "620000",
+    "山丹": "620725",
+    "河南": "410000",
+    "巩义": "410181",
+    "芜湖": "340200",
+    "山东": "370000",
+    "临沂": "371300",
+    "陕西": "610000",
 }
 REGION_PREFIXES = {
     "禄丰": ("云南", "云南省", "楚雄州", "楚雄彝族自治州", "云南省楚雄彝族自治州"),
@@ -78,6 +97,18 @@ REGION_PREFIXES = {
     "连南": ("清远", "清远市", "广东清远", "广东省清远市"),
     "中山": ("广东", "广东省"),
     "韶关": ("广东", "广东省"),
+    "奉贤": ("上海", "上海市"),
+    "福州": ("福建", "福建省"),
+    "南昌": ("江西", "江西省"),
+    "阳新": ("湖北", "湖北省", "黄石市", "湖北省黄石市"),
+    "江阴": ("无锡", "无锡市", "江苏省无锡市"),
+    "金寨": ("安徽", "安徽省", "六安市", "安徽省六安市"),
+    "山丹": ("甘肃", "甘肃省", "张掖市", "甘肃省张掖市"),
+    "巩义": ("河南", "河南省", "郑州市", "河南省郑州市"),
+    "芜湖": ("安徽", "安徽省"),
+    "临沂": ("山东", "山东省"),
+    "锡林郭勒盟": ("内蒙古", "内蒙古自治区"),
+    "呼伦贝尔": ("内蒙古", "内蒙古自治区"),
 }
 QUALIFIED_REGION_CODES = {
     prefix + name: REGION_CODES[name]
@@ -85,7 +116,7 @@ QUALIFIED_REGION_CODES = {
     for prefix in prefixes
 }
 REGION_NAMES = {code: name for name, code in REGION_CODES.items()}
-ADMINISTRATIVE_SUFFIXES = ("瑶族自治县", "省", "市", "区", "县")
+ADMINISTRATIVE_SUFFIXES = ("瑶族自治县", "自治区", "省", "市", "区", "县")
 LOCATION_LIST = """REPLACE(REPLACE(REPLACE(REPLACE(
     REPLACE(REPLACE(rec.location_text, '、', ','), '，', ','), '；', ','),
     ';', ','), ' ', ''), '　', '')"""
@@ -104,7 +135,9 @@ AND rec.needs_review = 0
 AND rec.quote_validation = 'passed'
 AND rec.information_type IN ('observation', 'forecast', 'control_advice')
 AND run.status IN ('complete', 'needs_review')
-AND NOT EXISTS (
+"""
+LEGACY_EXTRACTION = """
+NOT EXISTS (
     SELECT 1
     FROM pest_extraction_runs newer
     JOIN pest_parse_runs newer_parse ON newer_parse.parse_run_id = newer.parse_run_id
@@ -209,15 +242,24 @@ def query_reports(input: dict[str, Any]) -> dict[str, Any]:
         filters.append("rec.information_type = :information_type")
         params["information_type"] = category
 
-    statement = text("""
-        SELECT rec.record_id, rec.information_type, rec.location_text, rec.time_text,
-               rec.generation_text, rec.summary, report.report_id, report.title,
-               report.publisher_text, report.publication_date, report.original_url
-        """ + REPORT_JOINS + " WHERE " + " AND ".join(filters) + """
-        ORDER BY report.publication_date DESC, report.report_id, rec.ordinal, rec.record_id
-        LIMIT :limit
-    """)
     with get_engine().connect() as connection:
+        joins = REPORT_JOINS
+        if inspect(connection).has_table("pest_report_current"):
+            joins += " LEFT JOIN pest_report_current current_version ON current_version.report_id = report.report_id "
+            filters.append(
+                "(current_version.extraction_run_id = run.extraction_run_id "
+                "OR (current_version.report_id IS NULL AND " + LEGACY_EXTRACTION + "))"
+            )
+        else:
+            filters.append(LEGACY_EXTRACTION)
+        statement = text("""
+            SELECT rec.record_id, rec.information_type, rec.location_text, rec.time_text,
+                   rec.generation_text, rec.summary, report.report_id, report.title,
+                   report.publisher_text, report.publication_date, report.original_url
+            """ + joins + " WHERE " + " AND ".join(filters) + """
+            ORDER BY report.publication_date DESC, report.report_id, rec.ordinal, rec.record_id
+            LIMIT :limit
+        """)
         rows = connection.execute(statement, params).mappings().all()
         selected = rows[:limit]
         records = {}
