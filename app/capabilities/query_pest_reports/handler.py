@@ -21,26 +21,44 @@ REGION_CODES = {
     "大足": "500111",
     "鄂州": "420700",
     "福建": "350000",
+    "广东": "440000",
+    "广州": "440100",
+    "赣州": "360700",
     "富阳": "330111",
     "杭州": "330100",
     "湖北": "420000",
     "湖南": "430000",
     "黄埔": "440112",
     "江苏": "320000",
+    "江西": "360000",
+    "连南": "441826",
     "泉州": "350500",
     "如皋": "320682",
     "上海": "310000",
+    "韶关": "440200",
     "常山": "330822",
     "宣州": "341802",
     "溆浦": "431224",
     "尤溪": "350426",
     "浙江": "330000",
+    "增城": "440118",
+    "中山": "442000",
     "重庆": "500000",
     "江津": "500116",
     "璧山": "500120",
     "丰都": "500230",
+    "云南": "530000",
+    "贵州": "520000",
+    "禄丰": "532302",
+    "岳阳": "430600",
+    "常熟": "320581",
+    "泾县": "341823",
 }
 REGION_PREFIXES = {
+    "禄丰": ("云南", "云南省", "楚雄州", "楚雄彝族自治州", "云南省楚雄彝族自治州"),
+    "岳阳": ("湖南", "湖南省"),
+    "常熟": ("苏州", "苏州市", "江苏苏州", "江苏省苏州市"),
+    "泾县": ("安徽", "安徽省", "宣城", "宣城市", "安徽省宣城市"),
     "大足": ("重庆", "重庆市"),
     "江津": ("重庆", "重庆市"),
     "璧山": ("重庆", "重庆市"),
@@ -54,13 +72,20 @@ REGION_PREFIXES = {
     "溆浦": ("怀化", "怀化市", "湖南怀化", "湖南省怀化市"),
     "如皋": ("南通", "南通市", "江苏南通", "江苏省南通市"),
     "泉州": ("福建", "福建省"),
+    "赣州": ("江西", "江西省"),
+    "广州": ("广东", "广东省"),
+    "增城": ("广州", "广州市", "广东广州", "广东省广州市"),
+    "连南": ("清远", "清远市", "广东清远", "广东省清远市"),
+    "中山": ("广东", "广东省"),
+    "韶关": ("广东", "广东省"),
 }
 QUALIFIED_REGION_CODES = {
     prefix + name: REGION_CODES[name]
     for name, prefixes in REGION_PREFIXES.items()
     for prefix in prefixes
 }
-ADMINISTRATIVE_SUFFIXES = ("省", "市", "区", "县")
+REGION_NAMES = {code: name for name, code in REGION_CODES.items()}
+ADMINISTRATIVE_SUFFIXES = ("瑶族自治县", "省", "市", "区", "县")
 LOCATION_LIST = """REPLACE(REPLACE(REPLACE(REPLACE(
     REPLACE(REPLACE(rec.location_text, '、', ','), '，', ','), '；', ','),
     ';', ','), ' ', ''), '　', '')"""
@@ -99,6 +124,11 @@ FACTS = text("""
     FROM pest_facts WHERE record_id IN :record_ids
     ORDER BY record_id, ordinal, fact_id
 """).bindparams(bindparam("record_ids", expanding=True))
+RECORD_REGIONS = text("""
+    SELECT record_id, region_code
+    FROM pest_record_regions WHERE record_id IN :record_ids
+    ORDER BY record_id, region_code
+""").bindparams(bindparam("record_ids", expanding=True))
 EVIDENCE = text("""
     SELECT record_id, `quote`, locator
     FROM pest_evidence WHERE record_id IN :record_ids
@@ -109,8 +139,15 @@ EVIDENCE = text("""
 def normalize_region(region: str) -> tuple[str | None, str]:
     if re.fullmatch(r"[1-9][0-9]{5}", region):
         return region, region
-    name = region[:-1] if region.endswith(ADMINISTRATIVE_SUFFIXES) else region
-    return REGION_CODES.get(name) or QUALIFIED_REGION_CODES.get(name), name
+    suffix = next((suffix for suffix in ADMINISTRATIVE_SUFFIXES if region.endswith(suffix)), "")
+    name = region.removesuffix(suffix)
+    code = (
+        REGION_CODES.get(region)
+        or QUALIFIED_REGION_CODES.get(region)
+        or REGION_CODES.get(name)
+        or QUALIFIED_REGION_CODES.get(name)
+    )
+    return code, name
 
 
 def date_filter(value: str | None) -> date | None:
@@ -197,6 +234,7 @@ def query_reports(input: dict[str, Any]) -> dict[str, Any]:
                 "record_id": row["record_id"],
                 "information_type": row["information_type"],
                 "location_text": row["location_text"],
+                "covered_regions": [],
                 "time_text": row["time_text"],
                 "generation_text": row["generation_text"],
                 "summary": row["summary"],
@@ -207,6 +245,12 @@ def query_reports(input: dict[str, Any]) -> dict[str, Any]:
             references[report["report_id"]] = {"title": report["title"], "url": report["url"]}
         if records:
             ids = {"record_ids": list(records)}
+            for row in connection.execute(RECORD_REGIONS, ids).mappings():
+                code = row["region_code"]
+                records[row["record_id"]]["covered_regions"].append({
+                    "code": code,
+                    "name": REGION_NAMES.get(code),
+                })
             for row in connection.execute(FACTS, ids).mappings():
                 records[row["record_id"]]["facts"].append({
                     "metric": row["metric_text"],
