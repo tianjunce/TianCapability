@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from datetime import date
 from typing import Any
 
@@ -10,116 +9,12 @@ from sqlalchemy import bindparam, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.schemas.common import CapabilityExecutionError
+from app.services.region_resolution.pest_query import get_catalog, resolve_pest_region, RegionInputError
 from app.services.repositories.mysql_backend import get_engine
 
 
 PEST_NAME = "稻纵卷叶螟"
 
-# Administrative codes used by the imported regional reports.
-REGION_CODES = {
-    "安徽": "340000",
-    "大足": "500111",
-    "鄂州": "420700",
-    "福建": "350000",
-    "广东": "440000",
-    "广州": "440100",
-    "赣州": "360700",
-    "富阳": "330111",
-    "杭州": "330100",
-    "湖北": "420000",
-    "湖南": "430000",
-    "黄埔": "440112",
-    "江苏": "320000",
-    "江西": "360000",
-    "连南": "441826",
-    "泉州": "350500",
-    "如皋": "320682",
-    "上海": "310000",
-    "韶关": "440200",
-    "常山": "330822",
-    "宣州": "341802",
-    "溆浦": "431224",
-    "尤溪": "350426",
-    "浙江": "330000",
-    "增城": "440118",
-    "中山": "442000",
-    "重庆": "500000",
-    "江津": "500116",
-    "璧山": "500120",
-    "丰都": "500230",
-    "云南": "530000",
-    "贵州": "520000",
-    "禄丰": "532302",
-    "岳阳": "430600",
-    "常熟": "320581",
-    "泾县": "341823",
-    "奉贤": "310120",
-    "福州": "350100",
-    "南昌": "360100",
-    "阳新": "420222",
-    "江阴": "320281",
-    "金寨": "341524",
-    "黑龙江": "230000",
-    "吉林": "220000",
-    "内蒙古": "150000",
-    "锡林郭勒盟": "152500",
-    "呼伦贝尔": "150700",
-    "甘肃": "620000",
-    "山丹": "620725",
-    "河南": "410000",
-    "巩义": "410181",
-    "芜湖": "340200",
-    "山东": "370000",
-    "临沂": "371300",
-    "陕西": "610000",
-}
-REGION_PREFIXES = {
-    "禄丰": ("云南", "云南省", "楚雄州", "楚雄彝族自治州", "云南省楚雄彝族自治州"),
-    "岳阳": ("湖南", "湖南省"),
-    "常熟": ("苏州", "苏州市", "江苏苏州", "江苏省苏州市"),
-    "泾县": ("安徽", "安徽省", "宣城", "宣城市", "安徽省宣城市"),
-    "大足": ("重庆", "重庆市"),
-    "江津": ("重庆", "重庆市"),
-    "璧山": ("重庆", "重庆市"),
-    "丰都": ("重庆", "重庆市"),
-    "富阳": ("浙江", "浙江省", "杭州", "杭州市", "浙江杭州", "浙江省杭州市"),
-    "常山": ("浙江", "浙江省", "衢州", "衢州市", "浙江省衢州市"),
-    "黄埔": ("广州", "广州市", "广东广州", "广东省广州市"),
-    "尤溪": ("福建", "福建省", "三明", "三明市", "福建省三明市"),
-    "鄂州": ("湖北", "湖北省"),
-    "宣州": ("宣城", "宣城市", "安徽宣城", "安徽省宣城市"),
-    "溆浦": ("怀化", "怀化市", "湖南怀化", "湖南省怀化市"),
-    "如皋": ("南通", "南通市", "江苏南通", "江苏省南通市"),
-    "泉州": ("福建", "福建省"),
-    "赣州": ("江西", "江西省"),
-    "广州": ("广东", "广东省"),
-    "增城": ("广州", "广州市", "广东广州", "广东省广州市"),
-    "连南": ("清远", "清远市", "广东清远", "广东省清远市"),
-    "中山": ("广东", "广东省"),
-    "韶关": ("广东", "广东省"),
-    "奉贤": ("上海", "上海市"),
-    "福州": ("福建", "福建省"),
-    "南昌": ("江西", "江西省"),
-    "阳新": ("湖北", "湖北省", "黄石市", "湖北省黄石市"),
-    "江阴": ("无锡", "无锡市", "江苏省无锡市"),
-    "金寨": ("安徽", "安徽省", "六安市", "安徽省六安市"),
-    "山丹": ("甘肃", "甘肃省", "张掖市", "甘肃省张掖市"),
-    "巩义": ("河南", "河南省", "郑州市", "河南省郑州市"),
-    "芜湖": ("安徽", "安徽省"),
-    "临沂": ("山东", "山东省"),
-    "锡林郭勒盟": ("内蒙古", "内蒙古自治区"),
-    "呼伦贝尔": ("内蒙古", "内蒙古自治区"),
-}
-QUALIFIED_REGION_CODES = {
-    prefix + name: REGION_CODES[name]
-    for name, prefixes in REGION_PREFIXES.items()
-    for prefix in prefixes
-}
-REGION_NAMES = {code: name for name, code in REGION_CODES.items()}
-ADMINISTRATIVE_SUFFIXES = ("瑶族自治县", "自治区", "省", "市", "区", "县")
-LOCATION_LIST = """REPLACE(REPLACE(REPLACE(REPLACE(
-    REPLACE(REPLACE(rec.location_text, '、', ','), '，', ','), '；', ','),
-    ';', ','), ' ', ''), '　', '')"""
 REPORT_JOINS = """
 FROM pest_records rec
 JOIN pest_extraction_runs run ON run.extraction_run_id = rec.extraction_run_id
@@ -169,20 +64,6 @@ EVIDENCE = text("""
 """).bindparams(bindparam("record_ids", expanding=True))
 
 
-def normalize_region(region: str) -> tuple[str | None, str]:
-    if re.fullmatch(r"[1-9][0-9]{5}", region):
-        return region, region
-    suffix = next((suffix for suffix in ADMINISTRATIVE_SUFFIXES if region.endswith(suffix)), "")
-    name = region.removesuffix(suffix)
-    code = (
-        REGION_CODES.get(region)
-        or QUALIFIED_REGION_CODES.get(region)
-        or REGION_CODES.get(name)
-        or QUALIFIED_REGION_CODES.get(name)
-    )
-    return code, name
-
-
 def date_filter(value: str | None) -> date | None:
     if value is None:
         return None
@@ -193,7 +74,10 @@ def date_filter(value: str | None) -> date | None:
 
 
 def query_reports(input: dict[str, Any]) -> dict[str, Any]:
-    region = re.sub(r"\s+", "", input.get("region_text") or "")
+    try:
+        region_query = resolve_pest_region(input.get("region_text"))
+    except RegionInputError as exc:
+        raise CapabilityExecutionError(code=exc.code, message=str(exc)) from exc
     start = date_filter(input.get("publication_start"))
     end = date_filter(input.get("publication_end"))
     if start and end and start > end:
@@ -202,36 +86,12 @@ def query_reports(input: dict[str, Any]) -> dict[str, Any]:
     limit = input.get("limit", 10)
     filters = [VERIFIED_RECORD]
     params: dict[str, Any] = {"pest_name": PEST_NAME, "limit": limit + 1}
-    region_code = None
-    match_basis = "all_regions"
-    if region:
-        region_code, name = normalize_region(region)
-        if region_code:
-            match_basis = "region_code"
-            if region_code.endswith("0000"):
-                condition = "rr.region_code LIKE :region_code"
-                params["region_code"] = region_code[:2] + "%"
-            elif region_code.endswith("00"):
-                condition = "rr.region_code LIKE :region_code"
-                params["region_code"] = region_code[:4] + "%"
-            else:
-                condition = "rr.region_code = :region_code"
-                params["region_code"] = region_code
-            filters.append(f"""
-                EXISTS (SELECT 1 FROM pest_record_regions rr
-                        WHERE rr.record_id = rec.record_id AND {condition})
-            """)
-        else:
-            match_basis = "reported_place_name"
-            aliases = {region, name}
-            if name == region:
-                aliases.update(name + suffix for suffix in ADMINISTRATIVE_SUFFIXES)
-            place_filters = []
-            for index, alias in enumerate(sorted(aliases)):
-                param = f"place_{index}"
-                params[param] = alias
-                place_filters.append(f"FIND_IN_SET(:{param}, {LOCATION_LIST}) > 0")
-            filters.append("(" + " OR ".join(place_filters) + ")")
+    if region_query.code:
+        filters.append("""
+            EXISTS (SELECT 1 FROM pest_record_regions rr
+                    WHERE rr.record_id = rec.record_id AND rr.region_code IN :region_codes)
+        """)
+        params["region_codes"] = list(region_query.codes)
     if start is not None:
         filters.append("report.publication_date >= :publication_start")
         params["publication_start"] = start
@@ -260,6 +120,8 @@ def query_reports(input: dict[str, Any]) -> dict[str, Any]:
             ORDER BY report.publication_date DESC, report.report_id, rec.ordinal, rec.record_id
             LIMIT :limit
         """)
+        if region_query.code:
+            statement = statement.bindparams(bindparam("region_codes", expanding=True))
         rows = connection.execute(statement, params).mappings().all()
         selected = rows[:limit]
         records = {}
@@ -291,7 +153,7 @@ def query_reports(input: dict[str, Any]) -> dict[str, Any]:
                 code = row["region_code"]
                 records[row["record_id"]]["covered_regions"].append({
                     "code": code,
-                    "name": REGION_NAMES.get(code),
+                    "name": get_catalog().regions[code].name if code in get_catalog().regions else None,
                 })
             for row in connection.execute(FACTS, ids).mappings():
                 records[row["record_id"]]["facts"].append({
@@ -312,10 +174,14 @@ def query_reports(input: dict[str, Any]) -> dict[str, Any]:
         "records": list(records.values()),
         "reference_list": list(references.values()),
         "query_interpretation": {
-            "region_text": region or None,
-            "region_code": region_code,
-            "region_match_basis": match_basis,
+            **region_query.interpretation,
             "date_basis": "publication",
+            "result_scope": "latest_records",
+            "record_limit": limit,
+            "covered_region_names_complete": all(
+                region["name"] is not None
+                for record in records.values() for region in record["covered_regions"]
+            ),
             "publication_start": input.get("publication_start"),
             "publication_end": input.get("publication_end"),
             "information_type": category,
